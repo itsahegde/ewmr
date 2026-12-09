@@ -1,4 +1,4 @@
-import { apiRequest, fetchAll } from './api.js'
+import { apiBlob, apiRequest, fetchAll } from './api.js'
 
 const SESSION_KEY = 'mahe-metering-session'
 const signInView = document.querySelector('#sign-in-view')
@@ -12,6 +12,10 @@ let expiryTimer = null
 let sites = []
 let meterTypes = []
 let meters = []
+
+const SCAN_PATH = /^\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i
+let pendingScanToken = SCAN_PATH.exec(window.location.pathname)?.[1] ?? null
+let scan = { token: null, meter: null, loading: false }
 
 function readSession() {
   try {
@@ -99,7 +103,12 @@ function showWorkspace(user) {
   const roles = new Set(user.roles)
   document.querySelector('#open-reading-button').hidden = !roles.has('ADMIN') && !roles.has('OPERATOR')
   document.querySelector('#open-manage-button').hidden = !roles.has('ADMIN')
-  showView('dashboard-view')
+  if (pendingScanToken) {
+    showView('scan-view')
+    void loadScan(pendingScanToken)
+  } else {
+    showView('dashboard-view')
+  }
   void loadWorkspaceData()
 }
 
@@ -151,6 +160,7 @@ async function loadReferenceData() {
 
     fillSelect(document.querySelector('#meter-site'), sites, (site) => site.id, (site) => `${site.name} (${site.code})`, 'Choose a site')
     fillSelect(document.querySelector('#meter-type'), meterTypes, (type) => type.id, (type) => type.name, 'Choose a meter type')
+    fillLabelSites()
     fillSelect(document.querySelector('#reading-type'), meterTypes, (type) => type.id, (type) => type.name, 'Choose a meter type')
     const datalist = document.querySelector('#reading-site-options')
     datalist.replaceChildren(...sites.map((site) => {
@@ -366,6 +376,7 @@ async function submitReferenceForm(form, messageElement, bodyFor, path, successM
     setMessage(messageElement, successMessage)
     await loadReferenceData()
     await loadDashboard()
+    await loadUsers()
   } catch (error) {
     setMessage(messageElement, errorText(error))
   } finally {
@@ -597,6 +608,240 @@ for (const button of document.querySelectorAll('[data-view-target]')) {
 document.querySelector('#sign-out-button').addEventListener('click', signOut)
 window.addEventListener('metering-session-expired', () => signOut('Your session expired. Please sign in again.'))
 document.querySelector('#refresh-dashboard-button').addEventListener('click', () => void loadDashboard())
+
+// ---------- Users: administrators create accounts for meter readers ----------
+const userPasswordInput = document.querySelector('#user-password')
+
+async function loadUsers() {
+  if (!session || !new Set(session.user.roles).has('ADMIN')) return
+  const message = document.querySelector('#users-message')
+  try {
+    const users = await fetchAll('/users', session.accessToken)
+    const rows = users.map((user) => [user.name, user.username, user.email, user.roles.join(', ')])
+    replaceTableRows(document.querySelector('#users-body'), rows, ['No users yet.', '', '', ''])
+    setMessage(message, '')
+  } catch (error) {
+    setMessage(message, `Unable to load users: ${errorText(error)}`)
+  }
+}
+
+document.querySelector('#user-form').addEventListener('submit', (event) => {
+  event.preventDefault()
+  const form = event.currentTarget
+  void submitReferenceForm(
+    form,
+    document.querySelector('#user-message'),
+    () => ({
+      name: document.querySelector('#user-name-input').value.trim(),
+      username: document.querySelector('#user-username-input').value.trim(),
+      email: document.querySelector('#user-email-input').value.trim(),
+      password: userPasswordInput.value,
+      roles: [document.querySelector('#user-role').value],
+    }),
+    '/users',
+    'User created. Give them the username and temporary password in person or by a private message.',
+  )
+})
+
+document.querySelector('#user-form').addEventListener('reset', () => {
+  userPasswordInput.type = 'password'
+})
+
+document.querySelector('#user-generate-password').addEventListener('click', () => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  const chosen = []
+  while (chosen.length < 14) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1))
+    if (byte < 224) chosen.push(alphabet[byte % alphabet.length])
+  }
+  userPasswordInput.type = 'text'
+  userPasswordInput.value = chosen.join('')
+})
+
+// ---------- QR scan: record a reading for the meter whose label was scanned ----------
+const scanMessage = document.querySelector('#scan-message')
+const scanDetails = document.querySelector('#scan-details')
+const scanForm = document.querySelector('#scan-form')
+const scanResult = document.querySelector('#scan-result')
+const scanUnitSelect = document.querySelector('#scan-unit')
+const scanUnitRow = document.querySelector('#scan-unit-row')
+const scanUnitCustomRow = document.querySelector('#scan-unit-custom-row')
+const scanUnitCustom = document.querySelector('#scan-unit-custom')
+
+function unitsFor(typeName) {
+  const name = typeName.trim().toUpperCase()
+  if (name === 'ELECTRICITY') return ['kWh', 'kVAh', 'MWh', 'Wh']
+  if (name === 'WATER') return ['kL', 'm³', 'L']
+  return []
+}
+
+function describeLastReading(meter) {
+  if (meter.last_reading_value === null) return 'No previous reading'
+  const value = formatMicros(decimalToMicros(meter.last_reading_value))
+  const when = new Date(meter.last_reading_timestamp).toLocaleString()
+  return `${value} ${meter.last_reading_unit} (${when})`
+}
+
+function renderScan(meter) {
+  scan.meter = meter
+  document.querySelector('#scan-site').textContent = `${meter.site_name} (${meter.site_code})`
+  document.querySelector('#scan-type').textContent = meter.meter_type_name
+  document.querySelector('#scan-meter').textContent = meter.meter_number
+  document.querySelector('#scan-last').textContent = describeLastReading(meter)
+  scanDetails.hidden = false
+
+  const units = unitsFor(meter.meter_type_name)
+  scanUnitRow.hidden = units.length === 0
+  scanUnitCustomRow.hidden = units.length > 0
+  scanUnitCustom.required = units.length === 0
+  fillSelect(scanUnitSelect, units, (unit) => unit, (unit) => unit, 'Choose a unit')
+  if (units.length > 0 && !scanUnitSelect.value) scanUnitSelect.value = units[0]
+  document.querySelector('#scan-time').value = localDateTimeValue()
+
+  const roles = new Set(session?.user?.roles ?? [])
+  const canRecord = roles.has('ADMIN') || roles.has('OPERATOR')
+  scanForm.hidden = !canRecord
+  setMessage(scanMessage, canRecord ? '' : 'Your account can view this meter but is not allowed to record readings.')
+}
+
+async function loadScan(token, { force = false } = {}) {
+  if (!session) return
+  if (!force && scan.token === token && (scan.meter || scan.loading)) return
+  scan = { token, meter: force ? scan.meter : null, loading: true }
+  if (!force) {
+    scanDetails.hidden = true
+    scanForm.hidden = true
+    setMessage(scanResult, '')
+    setMessage(scanMessage, 'Loading meter…')
+  }
+  try {
+    renderScan(await apiRequest(`/meters/by-qr/${token}`, { token: session.accessToken }))
+  } catch (error) {
+    const unknown = 'This QR code does not match any meter. Ask an administrator to check the label.'
+    setMessage(scanMessage, error?.status === 404 ? unknown : errorText(error))
+  } finally {
+    scan.loading = false
+  }
+}
+
+scanForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  if (!scan.meter) return
+  const when = new Date(document.querySelector('#scan-time').value)
+  if (Number.isNaN(when.getTime())) {
+    setMessage(scanResult, 'Enter a valid reading date and time.')
+    return
+  }
+  const unit = scanUnitRow.hidden ? scanUnitCustom.value.trim() : scanUnitSelect.value
+  if (!unit || unit.length > 30) {
+    setMessage(scanResult, 'Enter a unit of 1 to 30 characters.')
+    return
+  }
+
+  const button = document.querySelector('#scan-submit')
+  button.disabled = true
+  setMessage(scanResult, 'Saving reading…')
+  try {
+    await apiRequest('/readings', {
+      token: session.accessToken,
+      method: 'POST',
+      body: {
+        meter_id: scan.meter.id,
+        reading_value: document.querySelector('#scan-value').value,
+        reading_unit: unit,
+        reading_timestamp: when.toISOString(),
+      },
+    })
+    document.querySelector('#scan-value').value = ''
+    await loadScan(scan.token, { force: true })
+    setMessage(scanResult, `Reading saved for meter ${scan.meter?.meter_number ?? ''}.`)
+    void loadDashboard()
+  } catch (error) {
+    setMessage(scanResult, errorText(error))
+  } finally {
+    button.disabled = false
+  }
+})
+
+document.querySelector('#scan-close').addEventListener('click', () => {
+  pendingScanToken = null
+  scan = { token: null, meter: null, loading: false }
+  window.history.replaceState(null, '', '/')
+  showView('dashboard-view')
+  void loadDashboard()
+})
+
+// ---------- QR labels: a printable sheet for administrators ----------
+const labelSiteSelect = document.querySelector('#labels-site')
+const labelGrid = document.querySelector('#qr-label-grid')
+const labelMessage = document.querySelector('#labels-message')
+let labelImageUrls = []
+
+function fillLabelSites() {
+  const choices = [{ id: 'all', name: 'All sites', code: '' }, ...sites]
+  fillSelect(
+    labelSiteSelect,
+    choices,
+    (site) => site.id,
+    (site) => (site.code ? `${site.name} (${site.code})` : site.name),
+    'Choose a site',
+  )
+  if (!labelSiteSelect.value) labelSiteSelect.value = 'all'
+}
+
+async function buildLabelSheet(list) {
+  for (const url of labelImageUrls) URL.revokeObjectURL(url)
+  labelImageUrls = []
+  labelGrid.replaceChildren()
+  if (list.length === 0) {
+    setMessage(labelMessage, 'There are no meters to print labels for.')
+    return
+  }
+
+  const siteById = new Map(sites.map((site) => [site.id, site]))
+  const typeById = new Map(meterTypes.map((type) => [type.id, type]))
+  let done = 0
+  setMessage(labelMessage, `Preparing QR codes… 0 of ${list.length}`)
+  try {
+    for (let start = 0; start < list.length; start += 6) {
+      const batch = list.slice(start, start + 6)
+      const images = await Promise.all(
+        batch.map((meter) => apiBlob(`/meters/${meter.id}/qr.png`, { token: session.accessToken })),
+      )
+      batch.forEach((meter, index) => {
+        const url = URL.createObjectURL(images[index])
+        labelImageUrls.push(url)
+
+        const figure = document.createElement('figure')
+        figure.className = 'qr-label'
+        const image = document.createElement('img')
+        image.src = url
+        image.alt = `QR code for meter ${meter.meter_number}`
+        const caption = document.createElement('figcaption')
+        const siteName = document.createElement('strong')
+        siteName.textContent = siteById.get(meter.site_id)?.name ?? 'Unknown site'
+        const typeName = typeById.get(meter.meter_type_id)?.name ?? ''
+        caption.append(siteName, document.createElement('br'), `${typeName} · ${meter.meter_number}`)
+        figure.append(image, caption)
+        labelGrid.append(figure)
+      })
+      done += batch.length
+      setMessage(labelMessage, `Preparing QR codes… ${done} of ${list.length}`)
+    }
+    setMessage(labelMessage, `${list.length} label${list.length === 1 ? '' : 's'} ready. Press Print, then choose a printer or "Save as PDF".`)
+  } catch (error) {
+    setMessage(labelMessage, `Unable to build the labels: ${errorText(error)}`)
+  }
+}
+
+document.querySelector('#open-labels-button').addEventListener('click', () => {
+  const choice = labelSiteSelect.value
+  const chosen = meters.filter((meter) => choice === 'all' || String(meter.site_id) === choice)
+  showView('qr-labels-view')
+  void buildLabelSheet(chosen)
+})
+
+document.querySelector('#print-labels-button').addEventListener('click', () => window.print())
 
 async function restoreSession() {
   const stored = readSession()

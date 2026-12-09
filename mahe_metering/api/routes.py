@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.security import OAuth2PasswordRequestForm
@@ -17,6 +18,7 @@ from mahe_metering.api.schemas import (
     CloudVisionResponseOut,
     MeterCreate,
     MeterOut,
+    MeterScanOut,
     MeterTypeCreate,
     MeterTypeOut,
     MeterUpdate,
@@ -34,6 +36,7 @@ from mahe_metering.api.schemas import (
 from mahe_metering.api.security import create_access_token, hash_password, verify_password
 from mahe_metering.api.rate_limit import login_rate_limiter
 from mahe_metering.db.models import Meter, MeterReading, MeterType, Role, Site, User, UserRole
+from mahe_metering.qr import qr_png,scan_url
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -244,6 +247,46 @@ def create_meter(payload: MeterCreate, db: Db, _: AdminUser) -> Meter:
     db.refresh(meter)
     return meter
 
+@router.get("/meters/by-qr/{token}", response_model=MeterScanOut, tags=["meters"])
+def get_meter_by_qr(token: UUID, db: Db, _: CurrentUser) -> MeterScanOut:
+    meter = db.scalar(
+        select(Meter)
+        .where(Meter.qr_token == token)
+        .options(selectinload(Meter.site), selectinload(Meter.meter_type))
+    )
+    if meter is None:
+        raise HTTPException(status_code=404, detail="No meter matches this QR code")
+    last = db.scalar(
+        select(MeterReading)
+        .where(MeterReading.meter_id == meter.id)
+        .order_by(MeterReading.reading_timestamp.desc())
+        .limit(1)
+    )
+    return MeterScanOut(
+        id=meter.id,
+        qr_token=meter.qr_token,
+        meter_number=meter.meter_number,
+        site_id=meter.site_id,
+        site_name=meter.site.name,
+        site_code=meter.site.code,
+        meter_type_id=meter.meter_type_id,
+        meter_type_name=meter.meter_type.name,
+        last_reading_value=last.reading_value if last else None,
+        last_reading_unit=last.reading_unit if last else None,
+        last_reading_timestamp=last.reading_timestamp if last else None,
+    )
+
+
+@router.get("/meters/{meter_id}/qr.png", tags=["meters"], response_class=Response)
+def get_meter_qr_png(meter_id: int, db: Db, _: AdminUser) -> Response:
+    meter = db.get(Meter, meter_id)
+    if meter is None:
+        raise HTTPException(status_code=404, detail="Meter not found")
+    return Response(
+        content=qr_png(scan_url(meter.qr_token)),
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 @router.get("/meters/{meter_id}", response_model=MeterOut, tags=["meters"])
 def get_meter(meter_id: int, db: Db, _: CurrentUser) -> Meter:

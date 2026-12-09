@@ -119,6 +119,50 @@
             <p id="reading-message" class="status-message" role="status" aria-live="polite"></p>
           </section>
 
+          <section id="scan-view" class="panel view-panel" data-view hidden>
+            <div class="section-heading"><div><p class="eyebrow">Scanned meter</p><h2>Record reading</h2></div></div>
+            <p id="scan-message" class="status-message" role="status" aria-live="polite"></p>
+            <dl id="scan-details" class="summary-grid" hidden>
+              <div><dt>Site</dt><dd id="scan-site">—</dd></div>
+              <div><dt>Meter type</dt><dd id="scan-type">—</dd></div>
+              <div><dt>Meter number</dt><dd id="scan-meter">—</dd></div>
+              <div><dt>Last reading</dt><dd id="scan-last">—</dd></div>
+            </dl>
+            <form id="scan-form" class="form-grid" hidden>
+              <p>
+                <label for="scan-value">Reading value</label>
+                <input id="scan-value" type="number" inputmode="decimal" min="0" step="0.000001" required>
+              </p>
+              <p id="scan-unit-row">
+                <label for="scan-unit">Unit</label>
+                <select id="scan-unit"></select>
+              </p>
+              <p id="scan-unit-custom-row" hidden>
+                <label for="scan-unit-custom">Unit</label>
+                <input id="scan-unit-custom" maxlength="30">
+              </p>
+              <p>
+                <label for="scan-time">Reading date and time</label>
+                <input id="scan-time" type="datetime-local" required>
+              </p>
+              <div class="form-actions">
+                <button id="scan-submit" type="submit">Save reading</button>
+                <button id="scan-close" class="button-secondary" type="button">Close</button>
+              </div>
+            </form>
+            <p id="scan-result" class="status-message" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="qr-labels-view" class="panel view-panel" data-view hidden>
+            <div class="section-heading no-print"><div><p class="eyebrow">Administrator</p><h2>QR labels</h2></div></div>
+            <p id="labels-message" class="status-message no-print" role="status" aria-live="polite"></p>
+            <div class="form-actions no-print">
+              <button id="print-labels-button" type="button">Print</button>
+              <button class="button-secondary" type="button" data-view-target="manage-view">Back to manage records</button>
+            </div>
+            <div id="qr-label-grid" class="qr-label-grid"></div>
+          </section>
+
           <section id="manage-view" class="panel view-panel" data-view hidden>
             <div class="section-heading"><div><p class="eyebrow">Administrator</p><h2>Manage records</h2></div></div>
             <p id="reference-load-message" class="status-message" role="status" aria-live="polite"></p>
@@ -156,28 +200,46 @@
               </section>
 
               <section class="reference-card">
-                <h3>Add user</h3>
+                <h3>QR labels</h3>
+                <p><label for="labels-site">Site</label><select id="labels-site"></select></p>
+                <button id="open-labels-button" type="button">Prepare QR labels</button>
+              </section>
+
+              <section class="reference-card">
+                <h3>Create user</h3>
                 <form id="user-form">
-                  <p><label for="user-name-input">Name</label><input id="user-name-input" name="name" required maxlength="150"></p>
-                  <p><label for="user-username-input">Username</label><input id="user-username-input" name="username" required maxlength="100" autocomplete="off"></p>
-                  <p><label for="user-email-input">Email</label><input id="user-email-input" name="email" type="email" required maxlength="255"></p>
-                  <p><label for="user-password-input">Password</label><input id="user-password-input" name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><small>At least 12 characters.</small></p>
-                  <p><label for="user-role-input">Role</label><select id="user-role-input" name="role" required><option value="READER">Reader</option><option value="OPERATOR">Operator</option><option value="ADMIN">Admin</option></select></p>
-                  <button type="submit">Add user</button>
+                  <p><label for="user-name-input">Full name</label><input id="user-name-input" required maxlength="150" autocomplete="off"></p>
+                  <p><label for="user-username-input">Username</label><input id="user-username-input" required maxlength="100" autocomplete="off"></p>
+                  <p><label for="user-email-input">Email</label><input id="user-email-input" type="email" required maxlength="255" autocomplete="off"></p>
+                  <p>
+                    <label for="user-role">Role</label>
+                    <select id="user-role" required>
+                      <option value="OPERATOR" selected>Meter reader (records readings)</option>
+                      <option value="READER">View only</option>
+                      <option value="ADMIN">Administrator</option>
+                    </select>
+                  </p>
+                  <p>
+                    <label for="user-password">Temporary password <span class="optional-label">(at least 12 characters)</span></label>
+                    <input id="user-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password">
+                  </p>
+                  <div class="form-actions">
+                    <button type="submit">Create user</button>
+                    <button id="user-generate-password" class="button-secondary" type="button">Generate password</button>
+                  </div>
                 </form>
                 <p id="user-message" class="status-message" role="status" aria-live="polite"></p>
               </section>
-
-              <section class="reference-card user-list-card">
-                <div class="section-heading"><h3>Users</h3><button id="refresh-users-button" class="button-secondary" type="button">Refresh</button></div>
-                <p id="users-message" class="status-message" role="status" aria-live="polite"></p>
-                <div class="table-wrap">
-                  <table>
-                    <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Action</th></tr></thead>
-                    <tbody id="users-body"></tbody>
-                  </table>
-                </div>
-              </section>
+            </div>
+            <div class="data-section">
+              <h3>Users</h3>
+              <p id="users-message" class="status-message" role="status" aria-live="polite"></p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th></tr></thead>
+                  <tbody id="users-body"></tbody>
+                </table>
+              </div>
             </div>
             <div class="form-actions"><button class="button-secondary" type="button" data-view-target="dashboard-view">Back to dashboard</button></div>
           </section>

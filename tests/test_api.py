@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from mahe_metering.db.models import Meter, MeterReading, Site
+from mahe_metering.qr import scan_url
 
 
 PASSWORD = "correct horse battery staple"
@@ -153,3 +155,59 @@ def test_login_rate_limit_returns_retry_after(client, actors):
     )
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) > 0
+
+def test_meter_lookup_by_qr_token(client, actors, db_session, electricity_type_id):
+    site, meter = make_meter(db_session, electricity_type_id)
+    token = login(client, actors["READER"])
+    url = f"/api/v1/meters/by-qr/{meter.qr_token}"
+
+    found = client.get(url, headers=bearer(token))
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert body["id"] == meter.id
+    assert body["site_name"] == site.name
+    assert body["meter_type_name"] == "ELECTRICITY"
+    assert body["last_reading_value"] is None
+
+    db_session.add(
+        MeterReading(
+            meter_id=meter.id,
+            captured_by=actors["OPERATOR"].id,
+            reading_value=Decimal("120.5"),
+            reading_unit="kWh",
+            reading_timestamp=datetime.now(timezone.utc),
+        )
+    )
+    db_session.flush()
+    again = client.get(url, headers=bearer(token)).json()
+    assert Decimal(again["last_reading_value"]) == Decimal("120.5")
+    assert again["last_reading_unit"] == "kWh"
+
+    assert client.get(url).status_code == 401
+    assert client.get(f"/api/v1/meters/by-qr/{uuid4()}", headers=bearer(token)).status_code == 404
+
+
+def test_every_meter_gets_its_own_token(db_session, electricity_type_id):
+    _, first = make_meter(db_session, electricity_type_id)
+    _, second = make_meter(db_session, electricity_type_id)
+    assert first.qr_token != second.qr_token
+
+
+def test_scan_url_uses_public_app_url(monkeypatch):
+    monkeypatch.setenv("PUBLIC_APP_URL", "https://meters.example.test/")
+    token = uuid4()
+    assert scan_url(token) == f"https://meters.example.test/m/{token}"
+
+
+def test_meter_qr_png_is_admin_only(client, actors, db_session, electricity_type_id):
+    _, meter = make_meter(db_session, electricity_type_id)
+    url = f"/api/v1/meters/{meter.id}/qr.png"
+    operator = login(client, actors["OPERATOR"])
+    assert client.get(url, headers=bearer(operator)).status_code == 403
+
+    admin = login(client, actors["ADMIN"])
+    ok = client.get(url, headers=bearer(admin))
+    assert ok.status_code == 200
+    assert ok.headers["content-type"] == "image/png"
+    assert ok.content.startswith(b"\x89PNG")
+    assert client.get("/api/v1/meters/999999999/qr.png", headers=bearer(admin)).status_code == 404

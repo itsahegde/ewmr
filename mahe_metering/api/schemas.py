@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -78,9 +79,22 @@ class MeterOut(ORMModel):
     site_id: int
     meter_type_id: int
     meter_number: str
+    qr_token: UUID
     created_at: datetime
     updated_at: datetime
 
+class MeterScanOut(BaseModel):
+    id: int
+    qr_token: UUID
+    meter_number: str
+    site_id: int
+    site_name: str
+    site_code: str
+    meter_type_id: int
+    meter_type_name: str
+    last_reading_value: Decimal | None = None
+    last_reading_unit: str | None = None
+    last_reading_timestamp: datetime | None = None
 
 class MeterTypeOut(ORMModel):
     id: int

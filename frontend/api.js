@@ -41,6 +41,21 @@ export async function apiRequest(path, { token, method = 'GET', body } = {}) {
   return response.json()
 }
 
+export async function apiBlob(path, { token } = {}) {
+  const headers = new Headers()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers, cache: 'no-store' })
+  if (!response.ok) {
+    const error = new ApiError(await errorMessage(response), response.status)
+    if (token && response.status === 401) {
+      window.dispatchEvent(new Event('metering-session-expired'))
+    }
+    throw error
+  }
+  return response.blob()
+}
+
 export async function fetchAll(path, token, pageSize = 500) {
   const url = new URL(path, window.location.origin)
   const results = []
