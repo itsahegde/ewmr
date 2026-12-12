@@ -222,35 +222,6 @@ async function loadUsers() {
   }
 }
 
-document.querySelector('#user-form').addEventListener('submit', async (event) => {
-  event.preventDefault()
-  const form = event.currentTarget
-  const button = form.querySelector('button[type="submit"]')
-  const message = document.querySelector('#user-message')
-  button.disabled = true
-  setMessage(message, 'Adding user…')
-  try {
-    await apiRequest('/users', {
-      token: session.accessToken,
-      method: 'POST',
-      body: {
-        name: document.querySelector('#user-name-input').value.trim(),
-        username: document.querySelector('#user-username-input').value.trim(),
-        email: document.querySelector('#user-email-input').value.trim(),
-        password: document.querySelector('#user-password-input').value,
-        roles: [document.querySelector('#user-role-input').value],
-      },
-    })
-    form.reset()
-    setMessage(message, 'User added.')
-    await loadUsers()
-  } catch (error) {
-    setMessage(message, errorText(error))
-  } finally {
-    button.disabled = false
-  }
-})
-
 document.querySelector('#users-body').addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-remove-user-id]')
   if (!button || !session) return
@@ -611,19 +582,6 @@ document.querySelector('#refresh-dashboard-button').addEventListener('click', ()
 
 // ---------- Users: administrators create accounts for meter readers ----------
 const userPasswordInput = document.querySelector('#user-password')
-
-async function loadUsers() {
-  if (!session || !new Set(session.user.roles).has('ADMIN')) return
-  const message = document.querySelector('#users-message')
-  try {
-    const users = await fetchAll('/users', session.accessToken)
-    const rows = users.map((user) => [user.name, user.username, user.email, user.roles.join(', ')])
-    replaceTableRows(document.querySelector('#users-body'), rows, ['No users yet.', '', '', ''])
-    setMessage(message, '')
-  } catch (error) {
-    setMessage(message, `Unable to load users: ${errorText(error)}`)
-  }
-}
 
 document.querySelector('#user-form').addEventListener('submit', (event) => {
   event.preventDefault()
