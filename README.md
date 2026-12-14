@@ -1,8 +1,8 @@
 # Campus Utilities Metering
 
-A FastAPI and PostgreSQL service for campus electricity and water meter data. The current API supports authenticated users, sites, meters, readings, CSV imports.
+A FastAPI and PostgreSQL service for campus electricity and water meter data. The API supports authenticated users, sites, meters, readings, CSV imports, and meter QR codes.
 
-The frontend uses plain HTML and JavaScript with a small stylesheet for layout and colors. It provides sign-in, role-gated reference setup and reading entry, and a dashboard backed by the existing API.
+The frontend uses plain HTML, JavaScript, and CSS, served and bundled with Vite; it does not use React. It provides sign-in, role-gated user and reference management, manual and QR-based reading entry, printable QR labels, and a dashboard backed by the API. Phase 4 reference setup, reading entry, and dashboard features are implemented. Live integration verification against a running local database and API remains pending.
 
 ## Local database
 
@@ -30,16 +30,7 @@ To recover an existing admin account, run `python -m mahe_metering.cli reset-adm
 
 The API docs are at `http://127.0.0.1:8000/docs`. `GET /health` is a liveness check; `GET /health/ready` checks PostgreSQL and returns 503 when unavailable. Application endpoints use the `/api/v1` prefix. Obtain a JWT from `POST /api/v1/auth/token` with form fields `username` and `password`.
 
-Administrators manage users, sites, meter types, and meters. Administrators and operators can create and update readings, attach raw Cloud Vision JSON, and import CSV. Authenticated users can read campus data. CSV imports require `site_code,meter_number,reading_value,reading_unit,reading_timestamp`; each batch is validated and committed atomically. Raw Cloud Vision response JSON is stored with the reading.
-
-## Verification
-
-Run the integration suite against the configured local PostgreSQL database:
-
-```powershell
-pytest
-alembic check
-```
+Administrators manage users, sites, meter types, and meters, and can prepare printable QR labels for meters. Administrators and operators can create, update, and import readings. Readings can be entered manually or from a meter QR scan; raw Cloud Vision JSON can also be attached. Authenticated users can read campus data, including dashboard summaries. CSV imports require `site_code,meter_number,reading_value,reading_unit,reading_timestamp`; each batch is validated and committed atomically. Raw Cloud Vision response JSON is stored with the reading.
 
 ## Frontend development
 
